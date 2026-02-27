@@ -1,0 +1,894 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>London Services Map</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+  />
+  <link
+    rel="stylesheet"
+    href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css"
+  />
+  <style>
+    html, body {
+      height: 100%;
+      margin: 0;
+      padding: 0;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+    }
+    #map { height: 100vh; }
+
+    .legend {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      background: white;
+      font-size: 14px;
+      z-index: 1000;
+      border-radius: 8px;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.3);
+      min-width: 140px;
+      overflow: hidden;
+    }
+    .legend-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 12px;
+      cursor: pointer;
+      user-select: none;
+      border-bottom: 1px solid #eee;
+    }
+    .legend-header:hover {
+      background: #f5f5f5;
+    }
+    .legend-title {
+      font-weight: 600;
+      font-size: 13px;
+    }
+    .legend-toggle {
+      color: #666;
+      transition: transform 0.2s;
+    }
+    .legend.collapsed .legend-toggle {
+      transform: rotate(-90deg);
+    }
+    .legend-content {
+      padding: 8px 12px 12px;
+    }
+    .legend.collapsed .legend-content {
+      display: none;
+    }
+    .legend.collapsed {
+      min-width: auto;
+    }
+    .legend.collapsed .legend-header {
+      border-bottom: none;
+    }
+    .legend label {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 0;
+      cursor: pointer;
+    }
+    .legend label:hover {
+      background: #f5f5f5;
+      margin: 0 -8px;
+      padding: 6px 8px;
+      border-radius: 4px;
+    }
+    .legend-dot {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      display: inline-block;
+      flex-shrink: 0;
+    }
+    .legend-dot.in-person { background: #EA4335; }
+    .legend-dot.video { background: #34A853; }
+    .legend-dot.prison { background: #4285F4; }
+
+    /* Custom marker styles */
+    .custom-marker {
+      position: relative;
+    }
+    .marker-pin {
+      width: 30px;
+      height: 30px;
+      border-radius: 50% 50% 50% 0;
+      position: absolute;
+      transform: rotate(-45deg);
+      left: 50%;
+      top: 50%;
+      margin: -20px 0 0 -15px;
+      box-shadow: 0 2px 5px rgba(0,0,0,0.4);
+    }
+    .marker-pin::after {
+      content: '';
+      width: 18px;
+      height: 18px;
+      margin: 6px 0 0 6px;
+      background: rgba(255,255,255,0.3);
+      position: absolute;
+      border-radius: 50%;
+    }
+    .marker-icon {
+      position: absolute;
+      width: 30px;
+      height: 30px;
+      left: 50%;
+      top: 50%;
+      margin: -20px 0 0 -15px;
+      text-align: center;
+      line-height: 30px;
+      color: white;
+      font-size: 12px;
+    }
+
+    .marker-pin.in-person { background: #EA4335; }
+    .marker-pin.video { background: #34A853; }
+    .marker-pin.prison { background: #4285F4; }
+
+    /* Leaflet popup styling */
+    .leaflet-popup-content-wrapper {
+      border-radius: 8px;
+      box-shadow: 0 2px 10px rgba(0,0,0,0.2);
+    }
+    .leaflet-popup-content {
+      margin: 12px 16px;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    }
+    .popup-title {
+      font-weight: 600;
+      font-size: 14px;
+      margin-bottom: 4px;
+    }
+    .popup-type {
+      font-size: 12px;
+      color: #666;
+    }
+  </style>
+</head>
+<body>
+
+<div id="map"></div>
+<div class="legend" id="legend">
+  <div class="legend-header" onclick="toggleLegend()">
+    <span class="legend-title">Categories</span>
+    <i class="legend-toggle fa-solid fa-chevron-down"></i>
+  </div>
+  <div class="legend-content">
+    <label><input type="checkbox" checked onchange="toggleLayer('inPerson')"><span class="legend-dot in-person"></span> In-Person</label>
+    <label><input type="checkbox" checked onchange="toggleLayer('video')"><span class="legend-dot video"></span> Video</label>
+    <label><input type="checkbox" checked onchange="toggleLayer('prison')"><span class="legend-dot prison"></span> Prisons</label>
+  </div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+  const map = L.map('map').setView([51.5074, -0.1278], 11);
+
+  // CartoDB Voyager - clean, modern Google Maps-like style
+  L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>',
+    subdomains: 'abcd',
+    maxZoom: 20,
+  }).addTo(map);
+
+  const inPersonLayer = L.layerGroup().addTo(map);
+  const videoLayer = L.layerGroup().addTo(map);
+  const prisonLayer = L.layerGroup().addTo(map);
+
+  // 1. Paste your geolocated_locations.json array here:
+  const rawLocations = [
+  {
+    "branch": "Andover Estates",
+    "postcode": "N7 7RY",
+    "category": "Digital",
+    "lat": 51.563136,
+    "lng": -0.113074
+  },
+  {
+    "branch": "Ardleigh Green Family Centre",
+    "postcode": "RM11 2LF",
+    "category": "Digital",
+    "lat": 51.582155,
+    "lng": 0.220195
+  },
+  {
+    "branch": "Barking Learning Centre",
+    "postcode": "IG11 7NB",
+    "category": "Face to face",
+    "lat": 51.53632,
+    "lng": 0.079792
+  },
+  {
+    "branch": "Battersea Library",
+    "postcode": "SW11 1JB",
+    "category": "Digital",
+    "lat": 51.464028,
+    "lng": -0.164167
+  },
+  {
+    "branch": "Bolney Meadow Community Centre",
+    "postcode": "SW8 1EZ",
+    "category": "Digital",
+    "lat": 51.479343,
+    "lng": -0.121673
+  },
+  {
+    "branch": "Bower Park Academy",
+    "postcode": "RM1 4YY",
+    "category": "Digital",
+    "lat": 51.605881,
+    "lng": 0.180279
+  },
+  {
+    "branch": "Brittons Academy",
+    "postcode": "RM13 7BB",
+    "category": "Digital",
+    "lat": 51.536509,
+    "lng": 0.188512
+  },
+  {
+    "branch": "Chalkhill Community Centre",
+    "postcode": "HA9 9FX",
+    "category": "Digital",
+    "lat": 51.563894,
+    "lng": -0.276552
+  },
+  {
+    "branch": "Citizens Advice Brent - Brent Civic Centre",
+    "postcode": "HA9 0FJ",
+    "category": "Face to face",
+    "lat": 51.559041,
+    "lng": -0.281683
+  },
+  {
+    "branch": "Citizens Advice Brent",
+    "postcode": "NW10 2EY",
+    "category": "Face to face",
+    "lat": 51.54864,
+    "lng": -0.238186
+  },
+  {
+    "branch": "Citizens Advice Brent - Harlesden Library",
+    "postcode": "NW10 8SE",
+    "category": "Face to face",
+    "lat": 51.538097,
+    "lng": -0.249942
+  },
+  {
+    "branch": "Citizens Advice Brent - Kilburn Hub",
+    "postcode": "NW6 5GG",
+    "category": "Face to face",
+    "lat": 51.533174,
+    "lng": -0.192591
+  },
+  {
+    "branch": "Citizens Advice Brent - Willesden Green Library",
+    "postcode": "NW10 2SF",
+    "category": "Unknown",
+    "lat": 51.546904,
+    "lng": -0.229056
+  },
+  {
+    "branch": "Citizens Advice Bromley - Anerley Town Hall",
+    "postcode": "SE20 8BD",
+    "category": "Face to face",
+    "lat": 51.412115,
+    "lng": -0.067527
+  },
+  {
+    "branch": "Citizens Advice Bromley - St Paul's Cray Library & Community Support Centre",
+    "postcode": "BR5 2RW",
+    "category": "Face to face",
+    "lat": 51.405048,
+    "lng": 0.099668
+  },
+  {
+    "branch": "Citizens Advice Bromley",
+    "postcode": "BR1 1RH",
+    "category": "Face to face",
+    "lat": 51.406732,
+    "lng": 0.016589
+  },
+  {
+    "branch": "Citizens Advice Bromley - Oak Community Church",
+    "postcode": "BR5 2LJ",
+    "category": "Face to face",
+    "lat": 51.395672,
+    "lng": 0.10749
+  },
+  {
+    "branch": "Citizens Advice Bromley - Glades Shopping Centre",
+    "postcode": "BR1 1DN",
+    "category": "Face to face",
+    "lat": 51.40389,
+    "lng": 0.016593
+  },
+  {
+    "branch": "Citizens Advice Croydon",
+    "postcode": "SE25 6RD",
+    "category": "Face to face",
+    "lat": 51.39822,
+    "lng": -0.09156
+  },
+  {
+    "branch": "Citizens Advice Croydon North East",
+    "postcode": "CR7 7JH",
+    "category": "Face to face",
+    "lat": 51.39729,
+    "lng": -0.103533
+  },
+  {
+    "branch": "Citizens Advice Croydon - Bernard Weatherill House",
+    "postcode": "CR0 1EA",
+    "category": "Face to face",
+    "lat": 51.371477,
+    "lng": -0.098824
+  },
+  {
+    "branch": "Citizens Advice Croydon - Woodlands Family Hub",
+    "postcode": "CR2 8HD",
+    "category": "Face to face",
+    "lat": 51.350981,
+    "lng": -0.04688
+  },
+  {
+    "branch": "Citizens Advice East End",
+    "postcode": "E8 1HE",
+    "category": "Face to face",
+    "lat": 51.545146,
+    "lng": -0.055061
+  },
+  {
+    "branch": "Citizens Advice Hammersmith & Fulham",
+    "postcode": "W14 8TG",
+    "category": "Face to face",
+    "lat": 51.492578,
+    "lng": -0.207144
+  },
+  {
+    "branch": "Citizens Advice Haringey",
+    "postcode": "N17 7DN",
+    "category": "Face to face",
+    "lat": 51.601427,
+    "lng": -0.08655
+  },
+  {
+    "branch": "Citizens Advice Harrow",
+    "postcode": "HA1 2FB",
+    "category": "Face to face",
+    "lat": 51.579258,
+    "lng": -0.332784
+  },
+  {
+    "branch": "Citizens Advice Havering",
+    "postcode": "RM1 3AR",
+    "category": "Face to face",
+    "lat": 51.580776,
+    "lng": 0.183494
+  },
+  {
+    "branch": "Citizens Advice Lewisham",
+    "postcode": "SE13 5ES",
+    "category": "Face to face",
+    "lat": 51.460771,
+    "lng": -0.007645
+  },
+  {
+    "branch": "Citizens Advice Redbridge",
+    "postcode": "IG1 1EA",
+    "category": "Face to face",
+    "lat": 51.558063,
+    "lng": 0.075301
+  },
+  {
+    "branch": "Citizens Advice Southwark",
+    "postcode": "SE15 5RS",
+    "category": "Face to face",
+    "lat": 51.473809,
+    "lng": -0.069385
+  },
+  {
+    "branch": "Citizens Advice Southwark",
+    "postcode": "SE17 2AY",
+    "category": "Face to face",
+    "lat": 51.484123,
+    "lng": -0.093002
+  },
+  {
+    "branch": "Citizens Advice Sutton",
+    "postcode": "SM6 0AH",
+    "category": "Face to face",
+    "lat": 51.364447,
+    "lng": -0.154677
+  },
+  {
+    "branch": "Citizens Advice Sutton - Civic Offices",
+    "postcode": "SM1 1EA",
+    "category": "Face to face",
+    "lat": 51.36163,
+    "lng": -0.194924
+  },
+  {
+    "branch": "Citizens Advice Merton & Lambeth",
+    "postcode": "CR4 3ND",
+    "category": "Face to face",
+    "lat": 51.401339,
+    "lng": -0.168694
+  },
+  {
+    "branch": "Citizens Advice Merton & Lambeth - Crown Parade",
+    "postcode": "SM4 5DA",
+    "category": "Face to face",
+    "lat": 51.40154,
+    "lng": -0.196736
+  },
+  {
+    "branch": "Citizens Advice Waltham Forest",
+    "postcode": "E17 3AY",
+    "category": "Face to face",
+    "lat": 51.584452,
+    "lng": -0.019534
+  },
+  {
+    "branch": "Citizens Advice Wandsworth",
+    "postcode": "SW11 1JB",
+    "category": "Face to face",
+    "lat": 51.464028,
+    "lng": -0.164167
+  },
+  {
+    "branch": "Citizens Advice Wandsworth - Roehampton Centre",
+    "postcode": "SW15 4EE",
+    "category": "Face to face",
+    "lat": 51.451911,
+    "lng": -0.250985
+  },
+  {
+    "branch": "Citizens Advice Westminster - The Stowe Centre",
+    "postcode": "W2 5ES",
+    "category": "Face to face",
+    "lat": 51.520874,
+    "lng": -0.191551
+  },
+  {
+    "branch": "Citizens Advice Westminster - Church Street Library",
+    "postcode": "NW8 8EU",
+    "category": "Face to face",
+    "lat": 51.523215,
+    "lng": -0.170393
+  },
+  {
+    "branch": "Citizens Advice Westminster - Ebury Edge Community Hall",
+    "postcode": "SW1W 8DX",
+    "category": "Face to face",
+    "lat": 51.489236,
+    "lng": -0.149892
+  },
+  {
+    "branch": "Dagenham Library",
+    "postcode": "RM10 9QS",
+    "category": "Digital",
+    "lat": 51.540071,
+    "lng": 0.149602
+  },
+  {
+    "branch": "Fulham Court Community & Children's Centre",
+    "postcode": "SW6 5PG",
+    "category": "Digital",
+    "lat": 51.477371,
+    "lng": -0.199417
+  },
+  {
+    "branch": "Ingeus - Barnet",
+    "postcode": "NW9 4EW",
+    "category": "Digital",
+    "lat": 51.597619,
+    "lng": -0.245002
+  },
+  {
+    "branch": "Ingeus - Brent",
+    "postcode": "HA9 0AF",
+    "category": "Digital",
+    "lat": 51.55831,
+    "lng": -0.275196
+  },
+  {
+    "branch": "Ingeus - Hackney",
+    "postcode": "E8 4QS",
+    "category": "Digital",
+    "lat": 51.535021,
+    "lng": -0.060076
+  },
+  {
+    "branch": "Ingeus - Ealing",
+    "postcode": "W5 2AU",
+    "category": "Digital",
+    "lat": 51.512747,
+    "lng": -0.310621
+  },
+  {
+    "branch": "Ingeus - Hammersmith",
+    "postcode": "W6 0LG",
+    "category": "Digital",
+    "lat": 51.494068,
+    "lng": -0.226433
+  },
+  {
+    "branch": "Ingeus - Haringey",
+    "postcode": "N17 9LJ",
+    "category": "Digital",
+    "lat": 51.590192,
+    "lng": -0.061123
+  },
+  {
+    "branch": "Ingeus - Harrow",
+    "postcode": "HA1 1BE",
+    "category": "Digital",
+    "lat": 51.580228,
+    "lng": -0.336018
+  },
+  {
+    "branch": "Ingeus - Hounslow",
+    "postcode": "TW3 1NH",
+    "category": "Unknown",
+    "lat": 51.470011,
+    "lng": -0.357798
+  },
+  {
+    "branch": "Ingeus - Islington",
+    "postcode": "EC2V 9HX",
+    "category": "Digital"
+  },
+  {
+    "branch": "Ingeus - Kensington",
+    "postcode": "W12 7RZ",
+    "category": "Digital",
+    "lat": 51.513948,
+    "lng": -0.22261
+  },
+  {
+    "branch": "Ingeus - Lambeth",
+    "postcode": "SW9 9AP",
+    "category": "Digital",
+    "lat": 51.469533,
+    "lng": -0.126111
+  },
+  {
+    "branch": "Ingeus - Lewisham",
+    "postcode": "SE6 4RU",
+    "category": "Digital",
+    "lat": 51.445254,
+    "lng": -0.020152
+  },
+  {
+    "branch": "Ingeus - Tower Hamlets",
+    "postcode": "E1W 1AW",
+    "category": "Unknown",
+    "lat": 51.508867,
+    "lng": -0.069015
+  },
+  {
+    "branch": "Ingeus - Wandsworth",
+    "postcode": "SW15 2NA",
+    "category": "Digital",
+    "lat": 51.464274,
+    "lng": -0.212664
+  },
+  {
+    "branch": "Isle of Dogs Family Hub",
+    "postcode": "E14 3BX",
+    "category": "Digital",
+    "lat": 51.490589,
+    "lng": -0.008059
+  },
+  {
+    "branch": "John Smith Family Hub",
+    "postcode": "E1 2EN",
+    "category": "Digital",
+    "lat": 51.517612,
+    "lng": -0.056838
+  },
+  {
+    "branch": "Kensington Chelsea Town Hall",
+    "postcode": "W8 7NX",
+    "category": "Digital",
+    "lat": 51.502387,
+    "lng": -0.19529
+  },
+  {
+    "branch": "Mary Ward Legal Centre - Camden",
+    "postcode": "WC1V 7JU",
+    "category": "Face to face",
+    "lat": 51.517665,
+    "lng": -0.115773
+  },
+  {
+    "branch": "Mary Ward Legal Centre - Newham",
+    "postcode": "E15 2TF",
+    "category": "Face to face",
+    "lat": 51.536422,
+    "lng": -0.00358
+  },
+  {
+    "branch": "Nucleus at the Lido Centre",
+    "postcode": "W13 9LA",
+    "category": "Face to face",
+    "lat": 51.510197,
+    "lng": -0.318381
+  },
+  {
+    "branch": "Nucleus",
+    "postcode": "SW5 9JF",
+    "category": "Face to face",
+    "lat": 51.488511,
+    "lng": -0.193423
+  },
+  {
+    "branch": "Nucleus - Bell Farm Christian Centre",
+    "postcode": "UB7 9LW",
+    "category": "Face to face",
+    "lat": 51.501865,
+    "lng": -0.459469
+  },
+  {
+    "branch": "Nucleus - The DASH Hub",
+    "postcode": "UB8 1GX",
+    "category": "Face to face",
+    "lat": 51.546069,
+    "lng": -0.481968
+  },
+  {
+    "branch": "Old Oak Community & Children's Centre",
+    "postcode": "W12 0AP",
+    "category": "Digital",
+    "lat": 51.517032,
+    "lng": -0.243009
+  },
+  {
+    "branch": "RCJ Advice",
+    "postcode": "N1 1RX",
+    "category": "Face to face",
+    "lat": 51.542317,
+    "lng": -0.103708
+  },
+  {
+    "branch": "Reed",
+    "postcode": "SE13 7SE",
+    "category": "Digital",
+    "lat": 51.47366,
+    "lng": -0.021627
+  },
+  {
+    "branch": "South Manchester Credit Union",
+    "postcode": "M20 6FJ",
+    "category": "Digital",
+    "lat": 53.421484,
+    "lng": -2.217048
+  },
+  {
+    "branch": "South West London Law Centre - Croydon Office",
+    "postcode": "CR0 1TF",
+    "category": "Face to face",
+    "lat": 51.375373,
+    "lng": -0.10227
+  },
+  {
+    "branch": "South West London Law Centre - Wandsworth Office",
+    "postcode": "SW11 2LR",
+    "category": "Face to face",
+    "lat": 51.468879,
+    "lng": -0.171305
+  },
+  {
+    "branch": "South West London Law Centre - Merton Office",
+    "postcode": "SM4 5AX",
+    "category": "Face to face",
+    "lat": 51.400903,
+    "lng": -0.196272
+  },
+  {
+    "branch": "St. Martins Community Centre",
+    "postcode": "SW2 3QB",
+    "category": "Digital",
+    "lat": 51.443274,
+    "lng": -0.111584
+  },
+  {
+    "branch": "Stratford Job Centre",
+    "postcode": "E15 4PN",
+    "category": "Digital",
+    "lat": 51.540436,
+    "lng": 0.002986
+  },
+  {
+    "branch": "Tate Streatham Library",
+    "postcode": "SW16 1PN",
+    "category": "Digital",
+    "lat": 51.431845,
+    "lng": -0.129016
+  },
+  {
+    "branch": "The Forum at Greenwich",
+    "postcode": "SE10 9EQ",
+    "category": "Face to face",
+    "lat": 51.485714,
+    "lng": 0.006218
+  },
+  {
+    "branch": "Toynbee Hall",
+    "postcode": "E1 6LS",
+    "category": "Face to face",
+    "lat": 51.51668,
+    "lng": -0.07223
+  },
+  {
+    "branch": "HMP Brixton",
+    "postcode": "SW2 5XF",
+    "category": "HMP",
+    "lat": 51.451976,
+    "lng": -0.1248
+  },
+  {
+    "branch": "HMP YOI Feltham",
+    "postcode": "TW13 4NP",
+    "category": "HMP",
+    "lat": 51.441717,
+    "lng": -0.434413
+  },
+  {
+    "branch": "HMP Isis",
+    "postcode": "SE28 0FD",
+    "category": "HMP",
+    "lat": 51.49828,
+    "lng": 0.100577
+  },
+  {
+    "branch": "HMP Wandsworth",
+    "postcode": "SW18 3HU",
+    "category": "HMP",
+    "lat": 51.449138,
+    "lng": -0.174666
+  },
+  {
+    "branch": "HMP Wormwood Scrubs",
+    "postcode": "W12 0AE",
+    "category": "HMP",
+    "lat": 51.517632,
+    "lng": -0.240435
+  },
+  {
+    "branch": "HMP Lewes",
+    "postcode": "BN7 1EA",
+    "category": "HMP",
+    "lat": 50.872867,
+    "lng": -0.005303
+  },
+  {
+    "branch": "HMP The Mount",
+    "postcode": "HP3 0NZ",
+    "category": "HMP",
+    "lat": 51.724717,
+    "lng": -0.541355
+  },
+  {
+    "branch": "HMP Bronzefield",
+    "postcode": "TW15 3JZ",
+    "category": "HMP",
+    "lat": 51.432921,
+    "lng": -0.48285
+  },
+  {
+    "branch": "HMP Rochester",
+    "postcode": "ME1 3QS",
+    "category": "HMP",
+    "lat": 51.36693,
+    "lng": 0.493503
+  },
+  {
+    "branch": "HMP Ford",
+    "postcode": "BN18 0BX",
+    "category": "HMP",
+    "lat": 50.816216,
+    "lng": -0.579804
+  },
+  {
+    "branch": "HMP Thameside",
+    "postcode": "SE28 0FJ",
+    "category": "HMP",
+    "lat": 51.493449,
+    "lng": 0.087506
+  },
+  {
+    "branch": "HMP Belmarsh",
+    "postcode": "SE28 0EB",
+    "category": "HMP",
+    "lat": 51.496762,
+    "lng": 0.092801
+  },
+  {
+    "branch": "HMP Send",
+    "postcode": "GU23 7LJ",
+    "category": "HMP",
+    "lat": 51.272696,
+    "lng": -0.489925
+  }
+]
+
+  // 2. Map and filter to match your app's expected structure:
+  const categoryToType = (category) => {
+    if (category === 'Face to face') return 'inPerson';
+    if (category === 'Digital') return 'video';
+    if (category === 'HMP') return 'prison';
+    if (category === 'Unknown') return 'video';
+    return 'other';
+  };
+
+  const locations = rawLocations
+    .filter(({ lat, lng }) => typeof lat === 'number' && typeof lng === 'number')
+    .map(({ branch, category, lat, lng }) => ({
+      name: branch,
+      type: categoryToType(category),
+      lat,
+      lng,
+    }));
+
+  const typeLayers = {
+    inPerson: inPersonLayer,
+    video: videoLayer,
+    prison: prisonLayer
+  };
+
+  // Create custom marker icon
+  function createMarkerIcon(type) {
+    const iconClass = type === 'inPerson' ? 'fa-user' : type === 'video' ? 'fa-video' : 'fa-building';
+    const typeClass = type === 'inPerson' ? 'in-person' : type;
+
+    return L.divIcon({
+      className: 'custom-marker',
+      html: `<div class="marker-pin ${typeClass}"></div><i class="marker-icon fa-solid ${iconClass}"></i>`,
+      iconSize: [30, 42],
+      iconAnchor: [15, 42],
+      popupAnchor: [0, -42]
+    });
+  }
+
+  // Type labels for popup
+  const typeLabels = {
+    inPerson: 'In-Person Service',
+    video: 'Video/Digital Service',
+    prison: 'Prison'
+  };
+
+  locations.forEach(({ lat, lng, type, name }) => {
+    const marker = L.marker([lat, lng], {
+      icon: createMarkerIcon(type)
+    }).bindPopup(`
+      <div class="popup-title">${name}</div>
+      <div class="popup-type">${typeLabels[type]}</div>
+    `);
+    marker.addTo(typeLayers[type]);
+  });
+
+  window.toggleLayer = function (type) {
+    const layer = typeLayers[type];
+    if (map.hasLayer(layer)) {
+      map.removeLayer(layer);
+    } else {
+      map.addLayer(layer);
+    }
+  }
+
+  window.toggleLegend = function () {
+    document.getElementById('legend').classList.toggle('collapsed');
+  }
+</script>
+</body>
+</html>
